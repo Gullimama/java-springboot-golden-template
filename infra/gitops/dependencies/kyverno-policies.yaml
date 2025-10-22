@@ -1,0 +1,136 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyverno
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kyverno
+  namespace: kyverno
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kyverno
+  template:
+    metadata:
+      labels:
+        app: kyverno
+    spec:
+      containers:
+      - name: kyverno
+        image: kyverno/kyverno:v1.10.0
+        ports:
+        - containerPort: 9443
+        env:
+        - name: KYVERNO_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+        - name: KYVERNO_SERVICEACCOUNT_NAME
+          value: kyverno
+        - name: KYVERNO_CONFIG
+          value: |
+            resourceFilters:
+            - "[Event,*,*]"
+            - "[*,kube-system,*]"
+            - "[*,kube-public,*]"
+            - "[*,kube-node-lease,*]"
+            - "[Node,*,*]"
+            - "[APIService,*,*]"
+            - "[TokenReview,*,*]"
+            - "[SubjectAccessReview,*,*]"
+            - "[SelfSubjectAccessReview,*,*]"
+            - "[*,kyverno,*]"
+            - "[Binding,*,*]"
+            - "[ReplicaSet,*,*]"
+            - "[ReportChangeRequest,*,*]"
+            - "[ClusterReportChangeRequest,*,*]"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kyverno
+  namespace: kyverno
+spec:
+  selector:
+    app: kyverno
+  ports:
+  - port: 443
+    targetPort: 9443
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-image-signature
+spec:
+  validationFailureAction: audit
+  background: true
+  rules:
+  - name: check-image-signature
+    match:
+      any:
+      - resources:
+          kinds:
+          - Pod
+    validate:
+      message: "Image must be signed with Cosign"
+      pattern:
+        spec:
+          containers:
+          - name: "*"
+            image: "ghcr.io/*:*"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-privileged
+spec:
+  validationFailureAction: enforce
+  background: true
+  rules:
+  - name: check-privileged
+    match:
+      any:
+      - resources:
+          kinds:
+          - Pod
+    validate:
+      message: "Privileged containers are not allowed"
+      pattern:
+        spec:
+          =(securityContext):
+            =(privileged): "false"
+          containers:
+          - name: "*"
+            =(securityContext):
+              =(privileged): "false"
+---
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-resource-limits
+spec:
+  validationFailureAction: enforce
+  background: true
+  rules:
+  - name: check-resource-limits
+    match:
+      any:
+      - resources:
+          kinds:
+          - Pod
+    validate:
+      message: "Resource limits are required"
+      pattern:
+        spec:
+          containers:
+          - name: "*"
+            resources:
+              limits:
+                memory: "?*"
+                cpu: "?*"
+              requests:
+                memory: "?*"
+                cpu: "?*"

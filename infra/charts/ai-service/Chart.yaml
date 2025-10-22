@@ -1,0 +1,16 @@
+apiVersion: v2
+name: gateway
+description: API Gateway Helm Chart
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - api-gateway
+  - spring-cloud-gateway
+  - microservices
+home: https://spring.io/projects/spring-cloud-gateway
+sources:
+  - https://github.com/spring-cloud/spring-cloud-gateway
+maintainers:
+  - name: Platform Team
+    email: platform@example.com

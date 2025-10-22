@@ -1,0 +1,44 @@
+name: Helm Lint
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  helm-lint:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Helm
+      uses: azure/setup-helm@v3
+      with:
+        version: 'v3.12.0'
+    
+    - name: Lint Helm charts
+      run: |
+        helm lint infra/charts/gateway
+        helm lint infra/charts/catalog-service
+        helm lint infra/charts/order-service
+        helm lint infra/charts/ai-service
+    
+    - name: Test Helm charts
+      run: |
+        helm template gateway infra/charts/gateway --values infra/charts/gateway/values.yaml
+        helm template catalog-service infra/charts/catalog-service --values infra/charts/catalog-service/values.yaml
+        helm template order-service infra/charts/order-service --values infra/charts/order-service/values.yaml
+        helm template ai-service infra/charts/ai-service --values infra/charts/ai-service/values.yaml
+    
+    - name: Validate Kubernetes manifests
+      uses: instrumenta/kubeval@master
+      with:
+        files: |
+          infra/charts/gateway/templates/*.yaml
+          infra/charts/catalog-service/templates/*.yaml
+          infra/charts/order-service/templates/*.yaml
+          infra/charts/ai-service/templates/*.yaml
+        strict: true

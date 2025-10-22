@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unleash
+  namespace: platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: unleash
+  template:
+    metadata:
+      labels:
+        app: unleash
+    spec:
+      containers:
+      - name: unleash
+        image: unleashorg/unleash-server:latest
+        ports:
+        - containerPort: 4242
+        env:
+        - name: DATABASE_URL
+          value: postgres://catalog:catalog@postgresql:5432/unleash
+        - name: UNLEASH_URL
+          value: http://unleash:4242
+        - name: UNLEASH_SECRET
+          value: unleash-secret
+        - name: UNLEASH_ADMIN_INIT_API_TOKENS
+          value: "unleash-secret"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unleash
+  namespace: platform
+spec:
+  selector:
+    app: unleash
+  ports:
+  - port: 4242
+    targetPort: 4242

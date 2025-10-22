@@ -1,0 +1,257 @@
+ROLE: Principal Engineer / Staff SRE building a globally scalable, AI-enabled microservice stack on AKS. 
+GOAL: Generate a complete, runnable repository that I can `git clone`, configure minimal values, and deploy to an existing AKS cluster to demo end-to-end:
+- Spring Boot microservices (Java 21 or 25) with REST + GraphQL, Kafka, Redis, Postgres, OpenSearch, MinIO object storage, feature flags, security, observability, tracing, profiling.
+- AI endpoints (RAG + chat) via Spring AI, embeddings store, and a lightweight in-cluster model runtime.
+- GitOps-first deploy with Helm/Kustomize and Argo CD, progressive delivery, SLOs, chaos experiments, and demo scripts.
+Assume: An AKS cluster exists and `kubectl`/`helm` work. Everything else must be set up from this repo.
+
+-----------------------------------
+1) REPO STRUCTURE & TOOLCHAIN
+-----------------------------------
+Create a mono-repo:
+
+repo-root/
+  README.md
+  Makefile
+  /.devcontainer/       # optional; devcontainer.json for reproducible local dev
+  /docs/                # ADRs, runbooks, diagrams (PlantUML/Draw.io), SLOs
+  /infra/               # Helm charts, Kustomize, GitOps apps
+    /charts/            # first-party Helm charts (services & dependencies)
+    /manifests/         # CRDs/operators not vendored via charts
+    /gitops/            # Argo CD app-of-apps
+  /platform/            # cluster bootstrap scripts (only YAML/Helm; no cloud provisioning)
+  /services/
+    /gateway/           # API gateway (Spring Cloud Gateway) with REST+GraphQL routing
+    /catalog-service/   # sample domain: Products (CRUD + search + events)
+    /order-service/     # Orders (CRUD + saga-ish flow via Kafka)
+    /ai-service/        # Spring AI endpoints: embeddings + RAG + chat + tool-calls
+    /common/            # BOM, shared libs: DTOs, tracing config, error model, test utils
+  /tests/
+    /postman/           # Postman collection & envs
+    /k6/                # k6 load scripts
+    /chaos/             # Chaos Mesh experiments
+  /pipelines/           # GitHub Actions or Tekton with reusable workflows
+
+Standards:
+- Build: Gradle Kotlin DSL, reproducible; JDK toolchain (21 by default; build matrix 21/25).
+- Packaging: OCI image via Buildpacks (paketo) or Jib; distroless base; multi-arch.
+- Code quality: Spotless (format), SpotBugs, ErrorProne, OWASP dep check, Testcontainers for ITs.
+- SBOM: Syft; scan: Trivy/Grype; sign+attest: Cosign; provenance: SLSA level inputs.
+
+-----------------------------------
+2) CORE TECHNOLOGY CHOICES
+-----------------------------------
+- Spring Boot: 3.3+ (ready for Boot 4), Java 21 (LTS) with compatibility for Java 25. Use virtual threads where blocking IO exists and safe.
+- REST: Spring MVC/WebFlux (choose WebFlux for gateway, MVC for domain services is fine).
+- GraphQL: Spring for GraphQL in gateway + catalog-service (confirm GraphQL included).
+- Config: @ConfigurationProperties + application.yml, env overrides; no secrets in env.
+- Feature Flags: Unleash SDK (oss) with Helm-deployed Unleash server.
+- DB: Postgres via Helm (Bitnami). Migrations via Flyway. R2DBC for reactive or JDBC for simplicity; choose JDBC for demo.
+- Cache: Redis (Bitnami). Spring Cache + RedisTemplate. Enable cache stampede protection pattern.
+- Search: OpenSearch (Helm) with Spring Data OpenSearch client.
+- Object Store: MinIO (Helm) with signed-URL uploads/downloads.
+- Messaging: Kafka (Strimzi operator) with Schema Registry (Redpanda/Confluent oss compatible). Spring for Apache Kafka. DLQs, exactly-once where applicable.
+- AI runtime: Ollama (Helm) or vLLM (CPU-friendly small model) for demo; embeddings via pgvector in Postgres or Weaviate (prefer pgvector for simplicity).
+- Observability: Micrometer + OpenTelemetry (Java Agent). Prometheus (kube-prometheus-stack), Grafana, Loki (logs), Tempo/Jaeger (traces), Pyroscope/Parca (profiling).
+- Security: Spring Security (OIDC) with Keycloak (Helm). mTLS inside mesh optional; provide NGINX Ingress by default; include Istio manifests commented if mesh is preferred.
+- Secrets: External Secrets Operator (ESO) + Kubernetes Secrets for demo; wire to Azure Key Vault optional configuration (doc it).
+- GitOps: Argo CD app-of-apps; Argo Rollouts/Flagger for progressive delivery; Helm or Kustomize (use Helm).
+- Policies: Kyverno policies for image signature required (Cosign), restricted PSP-like, network policies.
+- Chaos: Chaos Mesh for pod-kill, network delay, DNS errors.
+- Testing: JUnit 5, REST-Assured, Spring Cloud Contract (consumer/provider), PIT mutation testing, Testcontainers-based integration tests.
+- SLO/SLI: RED (p95 latency, error rate) for APIs; USE for infra; AI KPIs (tokens/sec, model latency, retrieval hit-rate).
+
+-----------------------------------
+3) DOMAIN & APIS (REST + GraphQL)
+-----------------------------------
+Use a simple commerce domain that touches each layer.
+
+Entities:
+- Product(id, sku, name, description, price, tags, createdAt, updatedAt)
+- Order(id, userId, items[productId, qty], status, totalPrice, createdAt)
+- DocumentAsset(id, productId?, objectKey, contentType, size, createdAt)
+
+Service responsibilities:
+- catalog-service:
+  - REST: CRUD /api/v1/products, search /api/v1/products/search?q=, upload asset -> signed URL flow
+  - GraphQL: schema.gql for Product { id, sku, name, price, tags }, queries (productById, products, searchProducts), mutations (createProduct, updateProduct)
+  - Emits Kafka events on product created/updated; writes to Postgres; indexes into OpenSearch; object metadata in Postgres; blobs in MinIO.
+- order-service:
+  - REST: CRUD /api/v1/orders, command endpoint /api/v1/orders/{id}/confirm
+  - Consumes product events for cache warm; publishes order events; store to Postgres; uses Redis for session/cart cache.
+- gateway:
+  - Spring Cloud Gateway routes to services; exposes unified REST and GraphQL endpoints:
+    - REST proxy: /api/* -> path-based routing
+    - GraphQL: /graphql -> federation-lite: aggregates catalog GraphQL schema; include GraphiQL IDE
+  - Rate limits & auth at the edge.
+
+DTOs & Validation:
+- Use Bean Validation annotations; idempotency-key header supported on POST endpoints.
+
+OpenAPI:
+- Provide OpenAPI 3.0 for each REST service; generate docs via springdoc-openapi; publish Swagger UI under /swagger-ui.
+
+-----------------------------------
+4) AI SERVICE (SPRING AI)
+-----------------------------------
+/ai-service:
+- Endpoints:
+  - POST /api/v1/ai/chat  { messages: [...] } -> streams SSE response
+  - POST /api/v1/ai/embeddings { text } -> vector
+  - POST /api/v1/ai/rag/query { query } -> retrieval-augmented answer
+- Components:
+  - Embeddings: pgvector extension on Postgres (install at Helm provision), or provide Weaviate Helm chart as optional profile.
+  - Indexer: Spring Batch job that reads products from Postgres and writes embeddings to pgvector table.
+  - Retriever: hybrid BM25 (OpenSearch) + vector search (pgvector) with weighted fusion.
+  - Model runtime: Ollama/vLLM deployment + Service in-cluster; configurable model (e.g., `llama3.1:8b` CPU). Provide fallback to external API via env switch.
+- Guardrails:
+  - PII scrubbing middleware, max tokens, request cost logging (tokens, latency).
+- Observability:
+  - Emit custom Micrometer meters: tokens_total, infer_latency, retrieval_hit_rate.
+
+-----------------------------------
+5) DATA, SCHEMA & MIGRATIONS
+-----------------------------------
+- Postgres schemas managed by Flyway; separate schema for app vs embeddings (pgvector).
+- OpenSearch index templates & ILM policies; create on bootstrap.
+- Redis caches with TTL; use single-flight pattern to prevent stampede.
+- Kafka topics with naming: <team>.<service>.<event>.<v1>; include schema registry and Avro/JSON schemas.
+
+-----------------------------------
+6) CONFIG, FLAGS & RESILIENCE
+-----------------------------------
+- Feature flags via Unleash: toggles for "use-vector-search", "canary-ai-model", "enable-graphql".
+- Resilience4j: timeouts, bulkheads, rate limiters, circuit breakers per outbound client; global timeout budget.
+- Connection: HTTP client pools; backoff + jitter on retries; hedging for idempotent reads.
+
+-----------------------------------
+7) SECURITY
+-----------------------------------
+- Keycloak Helm chart for OIDC (realm "demo", client "spa" + "service"); Spring Security resource servers verify JWT.
+- NGINX Ingress with TLS; redirect HTTP->HTTPS. Provide Istio option (Gateway, VirtualService, DestinationRule) commented and easy to toggle.
+- mTLS internal (if Istio enabled). NetworkPolicies between namespaces.
+- Input validation, output encoding, file upload constraints; object storage with pre-signed URLs only.
+- Secrets managed by External Secrets Operator; default using vanilla K8s secrets with dev values; optional Azure Key Vault integration section in README.
+
+-----------------------------------
+8) OBSERVABILITY & OPS
+-----------------------------------
+- Helm dependency: kube-prometheus-stack (Prometheus, Alertmanager, Grafana).
+- Dashboards: JVM, Spring Boot, Kafka, Redis, Postgres, OpenSearch, AI service (custom). Import JSON dashboards.
+- Tracing: OpenTelemetry Collector; Java agent auto-instrumentation; Tempo or Jaeger backend.
+- Logs: Fluent Bit -> Loki; standard JSON logs with traceId/spanId, userId (if present), requestId.
+- Profiling: Pyroscope/Parca; JFR configs in JVM args. Low-overhead continuous profiling.
+- SLOs: Define per service (p95 latency, error rate, availability). Burn-rate alerts to Alertmanager (dummy receiver in README).
+
+-----------------------------------
+9) DELIVERY: CI/CD & GITOPS
+-----------------------------------
+- GitHub Actions:
+  - build.yml: JDK matrix (21,25), unit + IT (Testcontainers), SBOM (Syft), Trivy scan, Jib/Buildpacks OCI build, Cosign sign, push to GHCR.
+  - helm-lint.yml: chart unit tests, kubeval, policy checks.
+  - e2e-kind.yml: spin Kind, deploy infra + services, run Postman + k6 smoke.
+- GitOps with Argo CD:
+  - /infra/gitops/app-of-apps.yaml — installs:
+    - namespaces, CRDs, operators (Strimzi, External Secrets, Chaos Mesh), dependencies (Postgres, Redis, OpenSearch, MinIO, Unleash, Keycloak, kube-prom-stack, Loki, Tempo/Jaeger, Pyroscope).
+    - apps/services (gateway, catalog, order, ai-service).
+  - Progressive delivery via Argo Rollouts on gateway + ai-service; metrics gate using Prometheus queries.
+
+-----------------------------------
+10) K8S MANIFESTS & HELM
+-----------------------------------
+Create first-party Helm charts under /infra/charts for:
+- catalog-service, order-service, ai-service, gateway
+- Include values-aks.yaml with resource requests/limits, HPA, PDB, PodTopologySpread, liveness/readiness, Seccomp/AppArmor, NetworkPolicy, PodSecurity labels.
+- Ingress for NGINX. Optional Istio templates: Gateway, VirtualService, DestinationRule with connection pools, retries, outlier detection.
+- ConfigMaps for app config; Secrets templated for DB creds, OIDC config; ExternalSecret CRs for ESO integration.
+
+-----------------------------------
+11) DEMO & VALIDATION
+-----------------------------------
+Provide scripts/targets in Makefile and README sections:
+
+Make targets:
+- `make bootstrap`: installs CRDs/operators (Strimzi, ESO, Chaos Mesh) and dependencies via Argo CD app-of-apps.
+- `make deploy`: builds images (or uses ghcr), installs/updates charts via Argo sync.
+- `make demo`: seeds Postgres with sample products (Flyway callback or a Job), indexes OpenSearch, builds embeddings.
+- `make test-api`: runs curl/Postman collection against gateway:
+    - REST: create/list/search products, upload asset (signed URL), create order, confirm order.
+    - GraphQL: query `productById`, `products`, `searchProducts`, mutations `createProduct`.
+- `make test-ai`: embeddings create; /ai/rag/query; /ai/chat (SSE stream).
+- `make chaos`: applies Chaos Mesh experiments (pod-kill catalog, network-latency to OpenSearch); observe SLO dashboards and auto rollback if breach on rollouts.
+- `make load`: k6 scripts to hit REST, GraphQL, and AI endpoints with modest load; produce HTML summary.
+- `make clean`: uninstall Argo apps & namespace cleanup.
+
+Postman:
+- Collection with environment variables (base URL, token). Include example token retrieval against Keycloak (password grant for demo user), then authenticated calls.
+
+k6:
+- Scripts hitting REST, GraphQL, and AI endpoints; thresholds aligned to p95.
+
+Chaos Mesh:
+- Experiment CRs: pod-kill order-service; network-delay from ai-service to Postgres; DNS error to MinIO; timed, auto-revert.
+
+SLO dashboards:
+- Grafana JSONs under /infra/dashboards; import automatically via ConfigMap.
+
+-----------------------------------
+12) SECURITY & SUPPLY CHAIN
+-----------------------------------
+- Cosign sign images; policy in Kyverno to only admit signed images (toggle off for first-time).
+- Trivy scans gate CI; fail on critical CVEs.
+- SBOM stored as artifact; provenance attestations pushed to registry.
+- Dependency checks in CI with reports.
+
+-----------------------------------
+13) SAMPLE CONFIG & SECRETS
+-----------------------------------
+Provide minimal dev defaults (namespaces, passwords) in /infra/values/dev with clearly marked "DEMO ONLY" and instructions to rotate via ESO.
+Include:
+- Keycloak realm export with demo users.
+- Unleash initial flags JSON (enable-graphql, canary-ai-model, use-vector-search).
+- Kafka topics bootstrap Job with config.
+- OpenSearch ILM + index template YAML.
+
+-----------------------------------
+14) CODE QUALITY & TESTS
+-----------------------------------
+- Unit tests with >80% line coverage; Contract tests for REST & GraphQL (Spring Cloud Contract); integration tests using Testcontainers for Postgres/Redis/Kafka/OpenSearch/MinIO.
+- AI unit tests with stubbed providers; contract tests for embeddings + RAG (golden file responses).
+- Smoke E2E in CI via Kind before merge.
+
+-----------------------------------
+15) DOCUMENTATION
+-----------------------------------
+README.md must include:
+- Prereqs: AKS, kubectl, helm, Argo CD installed (or install manifests provided), GHCR auth config.
+- One-command quickstart: `make bootstrap && make deploy && make demo`.
+- How to get a Keycloak token and call REST/GraphQL/AI endpoints (curl examples).
+- Grafana/Jaeger/Loki URLs, default creds; how to view traces/logs/profiles.
+- How to toggle feature flags in Unleash to demonstrate runtime behavior changes.
+- Rollout/rollback demo via Argo Rollouts (canary gate on error rate).
+- Chaos demo walkthrough with expected steady-state + recovery steps.
+- Cost/perf notes: how to throttle models, token budgets, and tune HPA/VPA.
+
+-----------------------------------
+16) ACCEPTANCE CRITERIA (DEFINITION OF DONE)
+-----------------------------------
+- `make bootstrap` completes on a fresh AKS namespace and all dependencies become Ready.
+- `make deploy` deploys all services; gateway exposes:
+    - REST: /api/v1/products, /api/v1/products/search, /api/v1/orders
+    - GraphQL: /graphql with query+mutation working
+    - AI: /api/v1/ai/embeddings, /api/v1/ai/rag/query, /api/v1/ai/chat (SSE)
+- Postman and curl examples succeed (200 OK) with Keycloak-issued JWT.
+- OpenSearch shows indexed products; MinIO stores assets with signed URL flow; Redis caches hits visible in Grafana.
+- Kafka topic events emitted and consumed (product created -> order cache warm).
+- Grafana dashboards populated; traces visible end-to-end; logs are JSON and queryable; profiles recording.
+- Argo Rollouts canary works; flipping Unleash flags changes behavior without redeploy.
+- Chaos Mesh experiments run and SLO dashboards reflect impact; system auto-recovers; rollback triggers if SLO breach.
+- SBOM, signed images, and security scans available in CI artifacts; Kyverno policies in place (soft-enforced by default).
+- All docs present; ADRs for key decisions; sample diagrams in /docs.
+
+-----------------------------------
+NON-GOALS / SIMPLIFICATIONS
+-----------------------------------
+- No cloud provisioning (AKS provided). 
+- For AI, use CPU-friendly models by default; provide config hook to swap to GPU.
+- Keep costs minimal; everything runnable in a small AKS cluster for demo.

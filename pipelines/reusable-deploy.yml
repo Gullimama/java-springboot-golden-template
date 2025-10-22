@@ -1,0 +1,72 @@
+name: Reusable Deploy Workflow
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        type: string
+      service-name:
+        description: 'Service name to deploy'
+        required: true
+        type: string
+      image-tag:
+        description: 'Image tag to deploy'
+        required: true
+        type: string
+      namespace:
+        description: 'Kubernetes namespace'
+        required: false
+        type: string
+        default: 'services'
+    secrets:
+      kubeconfig:
+        description: 'Kubernetes config'
+        required: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Helm
+      uses: azure/setup-helm@v3
+      with:
+        version: 'v3.12.0'
+    
+    - name: Set up kubectl
+      uses: azure/setup-kubectl@v3
+      with:
+        version: 'v1.28.0'
+    
+    - name: Configure kubectl
+      run: |
+        echo "${{ secrets.kubeconfig }}" | base64 -d > kubeconfig
+        export KUBECONFIG=kubeconfig
+        kubectl config use-context ${{ inputs.environment }}
+    
+    - name: Update Helm values
+      run: |
+        helm upgrade --install ${{ inputs.service-name }} \
+          infra/charts/${{ inputs.service-name }} \
+          --namespace ${{ inputs.namespace }} \
+          --set image.tag=${{ inputs.image-tag }} \
+          --set image.repository=ghcr.io/${{ github.repository }}/${{ inputs.service-name }} \
+          --wait \
+          --timeout=10m
+    
+    - name: Verify deployment
+      run: |
+        export KUBECONFIG=kubeconfig
+        kubectl get pods -n ${{ inputs.namespace }} -l app=${{ inputs.service-name }}
+        kubectl get services -n ${{ inputs.namespace }} -l app=${{ inputs.service-name }}
+    
+    - name: Run health checks
+      run: |
+        export KUBECONFIG=kubeconfig
+        kubectl wait --for=condition=ready pod -l app=${{ inputs.service-name }} -n ${{ inputs.namespace }} --timeout=300s

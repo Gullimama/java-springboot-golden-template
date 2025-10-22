@@ -1,0 +1,89 @@
+spring:
+  application:
+    name: ai-service
+  
+  datasource:
+    url: jdbc:postgresql://localhost:5432/ai
+    username: ai
+    password: ai
+    driver-class-name: org.postgresql.Driver
+  
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+  
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+  
+  opensearch:
+    uris: http://localhost:9200
+    username: admin
+    password: admin
+    connection-timeout: 10s
+    socket-timeout: 30s
+
+# Spring AI Configuration
+spring:
+  ai:
+    openai:
+      api-key: ${OPENAI_API_KEY:demo-key}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      chat:
+        options:
+          model: ${OPENAI_MODEL:gpt-3.5-turbo}
+          temperature: 0.7
+          max-tokens: 1000
+      embedding:
+        options:
+          model: ${OPENAI_EMBEDDING_MODEL:text-embedding-ada-002}
+    
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      chat:
+        options:
+          model: ${OLLAMA_MODEL:llama3.1:8b}
+          temperature: 0.7
+          max-tokens: 1000
+    
+    vectorstore:
+      pgvector:
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
+        dimensions: 1536
+        similarity-threshold: 0.7
+
+# AI Service Configuration
+ai:
+  service:
+    default-model: ${AI_DEFAULT_MODEL:openai}
+    max-tokens: ${AI_MAX_TOKENS:1000}
+    temperature: ${AI_TEMPERATURE:0.7}
+    embedding-dimensions: ${AI_EMBEDDING_DIMENSIONS:1536}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    export:
+      prometheus:
+        enabled: true
+
+logging:
+  level:
+    com.example.ai: DEBUG
+    org.springframework.ai: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"

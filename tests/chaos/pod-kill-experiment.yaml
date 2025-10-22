@@ -1,0 +1,50 @@
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: catalog-service-pod-kill
+  namespace: chaos-mesh
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces:
+      - services
+    labelSelectors:
+      app: catalog-service
+  scheduler:
+    cron: "@every 2m"
+  duration: "10s"
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: order-service-pod-kill
+  namespace: chaos-mesh
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces:
+      - services
+    labelSelectors:
+      app: order-service
+  scheduler:
+    cron: "@every 3m"
+  duration: "10s"
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: ai-service-pod-kill
+  namespace: chaos-mesh
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces:
+      - services
+    labelSelectors:
+      app: ai-service
+  scheduler:
+    cron: "@every 4m"
+  duration: "10s"

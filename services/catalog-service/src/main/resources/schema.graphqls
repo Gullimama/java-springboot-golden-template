@@ -1,0 +1,32 @@
+type Product {
+    id: ID!
+    sku: String!
+    name: String!
+    description: String
+    price: Float!
+    tags: [String!]
+    createdAt: String!
+    updatedAt: String!
+}
+
+type Query {
+    productById(id: ID!): Product
+    productBySku(sku: String!): Product
+    products(page: Int, size: Int): [Product!]!
+    searchProducts(query: String!, page: Int, size: Int): [Product!]!
+    productsByPriceRange(minPrice: Float!, maxPrice: Float!, page: Int, size: Int): [Product!]!
+}
+
+type Mutation {
+    createProduct(input: ProductInput!): Product!
+    updateProduct(id: ID!, input: ProductInput!): Product!
+    deleteProduct(id: ID!): Boolean!
+}
+
+input ProductInput {
+    sku: String!
+    name: String!
+    description: String
+    price: Float!
+    tags: [String!]
+}

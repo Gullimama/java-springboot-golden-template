@@ -1,0 +1,46 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chaos-mesh
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chaos-controller-manager
+  namespace: chaos-mesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chaos-controller-manager
+  template:
+    metadata:
+      labels:
+        app: chaos-controller-manager
+    spec:
+      containers:
+      - name: chaos-controller-manager
+        image: chaos-mesh/chaos-mesh:v2.5.0
+        command:
+        - /usr/local/bin/chaos-controller-manager
+        - --leader-elect=false
+        - --metrics-bind-address=0.0.0.0:10080
+        ports:
+        - containerPort: 10080
+        env:
+        - name: NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chaos-controller-manager
+  namespace: chaos-mesh
+spec:
+  selector:
+    app: chaos-controller-manager
+  ports:
+  - port: 10080
+    targetPort: 10080

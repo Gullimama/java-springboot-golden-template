@@ -1,0 +1,56 @@
+apiVersion: chaos-mesh.org/v1alpha1
+kind: DNSChaos
+metadata:
+  name: catalog-service-dns-error
+  namespace: chaos-mesh
+spec:
+  action: error
+  mode: one
+  selector:
+    namespaces:
+      - services
+    labelSelectors:
+      app: catalog-service
+  dns:
+    domainNamePatterns:
+      - "*.minio.platform.svc.cluster.local"
+    errorType: "Refused"
+  duration: "1m"
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: DNSChaos
+metadata:
+  name: order-service-dns-error
+  namespace: chaos-mesh
+spec:
+  action: error
+  mode: one
+  selector:
+    namespaces:
+      - services
+    labelSelectors:
+      app: order-service
+  dns:
+    domainNamePatterns:
+      - "*.kafka.platform.svc.cluster.local"
+    errorType: "Refused"
+  duration: "1m"
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: DNSChaos
+metadata:
+  name: ai-service-dns-error
+  namespace: chaos-mesh
+spec:
+  action: error
+  mode: one
+  selector:
+    namespaces:
+      - services
+    labelSelectors:
+      app: ai-service
+  dns:
+    domainNamePatterns:
+      - "*.opensearch.platform.svc.cluster.local"
+    errorType: "Refused"
+  duration: "1m"

@@ -1,0 +1,77 @@
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: catalog-service-network-delay
+  namespace: chaos-mesh
+spec:
+  action: delay
+  mode: one
+  selector:
+    namespaces:
+      - services
+    labelSelectors:
+      app: catalog-service
+  delay:
+    latency: "100ms"
+    correlation: "100"
+    jitter: "0ms"
+  direction: to
+  target:
+    selector:
+      namespaces:
+        - platform
+      labelSelectors:
+        app: postgresql
+  duration: "2m"
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: order-service-network-delay
+  namespace: chaos-mesh
+spec:
+  action: delay
+  mode: one
+  selector:
+    namespaces:
+      - services
+    labelSelectors:
+      app: order-service
+  delay:
+    latency: "200ms"
+    correlation: "100"
+    jitter: "0ms"
+  direction: to
+  target:
+    selector:
+      namespaces:
+        - platform
+      labelSelectors:
+        app: redis
+  duration: "2m"
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: ai-service-network-delay
+  namespace: chaos-mesh
+spec:
+  action: delay
+  mode: one
+  selector:
+    namespaces:
+      - services
+    labelSelectors:
+      app: ai-service
+  delay:
+    latency: "500ms"
+    correlation: "100"
+    jitter: "0ms"
+  direction: to
+  target:
+    selector:
+      namespaces:
+        - platform
+      labelSelectors:
+        app: postgresql
+  duration: "2m"
